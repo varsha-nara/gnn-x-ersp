@@ -19,6 +19,7 @@ from itertools import accumulate
 from torch_geometric.datasets import MoleculeNet
 import pdb
 import random
+from sklearn.metrics import roc_auc_score
 
 def warm_only(model):
     for p in model.model.gnn_layers.parameters():
@@ -42,12 +43,32 @@ def append_record(info):
     f.write('\n')
     f.close()
 
+from sklearn.metrics import roc_auc_score
+
+def calculate_auc(all_logits, all_labels):
+    """
+    Calculates AUC-ROC.
+    all_logits: torch.Tensor or np.array of shape (N, num_classes)
+    all_labels: torch.Tensor or np.array of shape (N)
+    """
+    # Convert to probabilities via Softmax
+    probs = F.softmax(torch.tensor(all_logits), dim=1).numpy()
+    labels = torch.tensor(all_labels).numpy()
+    
+    num_classes = probs.shape[1]
+    
+    if num_classes == 2:
+        # Binary case: use probabilities of the positive class
+        return roc_auc_score(labels, probs[:, 1])
+    else:
+        # Multi-class case: OvR (One-vs-Rest) is standard
+        return roc_auc_score(labels, probs, multi_class='ovr')
+
 #MAKE TWO OF THESE FUNCTIONS
 # function 1 does all this but returns list of samples with additional label spurious/non spurious
 # function 2 input is that list, changes loss function, returns accuracy/additional metrics 
 # train for graph classification
 def train_GC_first_pass(model_type):
-    
     print('start loading data====================')
     dataset = get_dataset(data_args.dataset_dir, data_args.dataset_name, task=data_args.task)
     input_dim = dataset.num_node_features
@@ -250,7 +271,7 @@ def train_GC_first_pass(model_type):
 
 
 def train_GC(model_type):
-    
+
     print('start loading data====================')
     __, dataset = train_GC_first_pass(model_type)
     input_dim = dataset.num_node_features
@@ -432,7 +453,6 @@ def train_GC(model_type):
     append_record("loss: {:.3f}, acc: {:.3f}".format(test_state['loss'], test_state['acc']))
 
     return test_state['acc']
-
 
 
 
@@ -650,14 +670,14 @@ def test_GC(test_dataloader, gnnNets, criterion):
     loss_list = []
     pred_probs = []
     predictions = []
+    all_logits = []
+    all_labels = []
     gnnNets.eval()
 
     with torch.no_grad():
         for batch_index, batch in enumerate(test_dataloader):
             logits, probs, active_node_index, _, _, _, _, _ = gnnNets(batch)
             loss = criterion(logits, batch.y)
-            #FOR EACH SAMPLE, ADD TO SPURIOUS OR NON SPURIOUS BASED ON CLASIFICATION & ACTUAL VALUE
-
             # # test_subgraph extraction          
             # save_dir = os.path.join('./masking_interpretation_results',
             #                         f"{mcts_args.dataset_name}_"
@@ -675,21 +695,26 @@ def test_GC(test_dataloader, gnnNets, criterion):
             #     print(active_node_index[i])
             #     plotutils.plot(graph, active_node_index[i], x=data.x,
             #                 figname=os.path.join(save_dir, f"example_{i}.png"))
-    
-
             # record
             _, prediction = torch.max(logits, -1)
             loss_list.append(loss.item())
             acc.append(prediction.eq(batch.y).cpu().numpy())
+            all_logits.append(logits.cpu())
+            all_labels.append(batch.y.cpu())
             predictions.append(prediction)
             pred_probs.append(probs)
 
+    all_logits = torch.cat(all_logits, dim=0)
+    all_labels = torch.cat(all_labels, dim=0)
+    auc_score = calculate_auc(all_logits, all_labels)
+
     test_state = {'loss': np.average(loss_list),
-                  'acc': np.average(np.concatenate(acc, axis=0).mean())}
+                  'acc': np.average(np.concatenate(acc, axis=0).mean()),
+                  'auc': auc_score}
 
     pred_probs = torch.cat(pred_probs, dim=0).cpu().detach().numpy()
     predictions = torch.cat(predictions, dim=0).cpu().detach().numpy()
-    return test_state, pred_probs, predictions
+    return test_state, pred_probs, predictions, all_logits.numpy(), all_labels.numpy()
 
 
 def save_best(ckpt_dir, epoch, gnnNets, model_name, eval_acc, is_best):
@@ -719,3 +744,4 @@ if __name__ == '__main__':
         model_type = 'cont'
     else:
         model_type = 'var'
+        
