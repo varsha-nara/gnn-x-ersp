@@ -103,6 +103,48 @@ def read_ba2motif_data(folder: str, prefix):
     return data_list
 
 
+def read_spmotif_data(folder: str, filename: str):
+    """Read a single SPMotif .npy file and return list of Data objects"""
+    edge_index_list, label_list, ground_truth_list, role_id_list, pos_list = np.load(
+        os.path.join(folder, filename), allow_pickle=True)
+
+    data_list = []
+    for idx, (edge_index, y, ground_truth, z, p) in enumerate(
+            zip(edge_index_list, label_list, ground_truth_list, role_id_list, pos_list)):
+        edge_index = torch.tensor(edge_index, dtype=torch.long)
+        node_idx = torch.unique(edge_index)
+        x = torch.rand((node_idx.size(0), 4))
+        edge_attr = torch.ones(edge_index.size(1), 1)
+        y = torch.tensor(y, dtype=torch.long)
+        data = Data(x=x, y=y, edge_index=edge_index, edge_attr=edge_attr)
+        data_list.append(data)
+    return data_list
+
+
+class SPMotifDataset:
+    """Simple wrapper for SPMotif data"""
+    def __init__(self, data_list):
+        self.data_list = data_list
+        self.num_node_features = 4
+        self.num_classes = 3
+
+    def __len__(self):
+        return len(self.data_list)
+
+    def __getitem__(self, idx):
+        return self.data_list[idx]
+
+
+def load_SPMotif(dataset_dir, dataset_name):
+    """Load SPMotif dataset by combining train/val/test splits"""
+    raw_dir = os.path.join(dataset_dir, dataset_name, 'raw')
+    train_data = read_spmotif_data(raw_dir, 'train.npy')
+    val_data = read_spmotif_data(raw_dir, 'val.npy')
+    test_data = read_spmotif_data(raw_dir, 'test.npy')
+    all_data = train_data + val_data + test_data
+    return SPMotifDataset(all_data)
+
+
 def get_dataset(dataset_dir, dataset_name, task=None):
     sync_dataset_dict = {
         'BA_2Motifs'.lower(): 'BA_2Motifs',
@@ -118,6 +160,8 @@ def get_dataset(dataset_dir, dataset_name, task=None):
 
     if dataset_name.lower() == 'MUTAG'.lower():
         return load_MUTAG(dataset_dir, 'MUTAG')
+    elif dataset_name.lower().startswith('spmotif'):
+        return load_SPMotif(dataset_dir, dataset_name)
     elif dataset_name.lower() in sync_dataset_dict.keys():
         sync_dataset_filename = sync_dataset_dict[dataset_name.lower()]
         return load_syn_data(dataset_dir, sync_dataset_filename)
@@ -125,8 +169,6 @@ def get_dataset(dataset_dir, dataset_name, task=None):
         return load_MolecueNet(dataset_dir, dataset_name, task)
     elif dataset_name.lower() in sentigraph_names:
         return load_SeniGraph(dataset_dir, dataset_name)
-    elif dataset_name.startswith('SPMotif'):
-        return load_SPMotif(dataset_dir, dataset_name)
     else:
         return load_TUDataset(f"{dataset_dir}/{dataset_name}", dataset_name) 
         # f"./checkpoint/{data_args.dataset_name}/" 
@@ -402,59 +444,9 @@ class BA2MotifDataset(InMemoryDataset):
             data_list = [self.get(idx) for idx in range(len(self))]
             data_list = [self.pre_transform(data) for data in data_list]
             self.data, self.slices = self.collate(data_list)
+            # seed ?
 
         torch.save(self.collate(data_list), self.processed_paths[0])
-
-class SPMotifDataset(InMemoryDataset):
-    def __init__(self, root, name='SPMotif-0.3', split='train', transform=None, pre_transform=None):
-        self.name = name
-        self.split = split
-        super(SPMotifDataset, self).__init__(root, transform, pre_transform)
-        self.data, self.slices = torch.load(self.processed_paths[0])
-
-    @property
-    def raw_dir(self):
-        return osp.join(self.root, self.name, 'raw')
-
-    @property
-    def processed_dir(self):
-        return osp.join(self.root, self.name, 'processed')
-
-    @property
-    def raw_file_names(self):
-        return [f'{self.split}.npy']
-
-    @property
-    def processed_file_names(self):
-        return [f'{self.split}.pt']
-
-    def download(self):
-        pass
-
-    def process(self):
-        data_tuple = np.load(self.raw_paths[0], allow_pickle=True)
-        edge_index_list = data_tuple[0]
-        label_list      = data_tuple[1]
-        ground_truth_list = data_tuple[2]
-        role_id_list    = data_tuple[3]
-        pos_list        = data_tuple[4]
-
-        data_list = []
-
-        for i in range(len(edge_index_list)):
-            edge_index = torch.from_numpy(edge_index_list[i]).long()
-            y          = torch.tensor([label_list[i]], dtype=torch.long)
-            node_gt    = torch.from_numpy(ground_truth_list[i]).float()
-            role_id    = np.array(role_id_list[i])
-            num_nodes  = len(role_id)
-
-            x = torch.ones((num_nodes, 1), dtype=torch.float)
-
-            data = Data(x=x, edge_index=edge_index, y=y, ground_truth_mask=node_gt, num_nodes=num_nodes)
-            data_list.append(data)
-
-        data, slices = self.collate(data_list)
-        torch.save((data, slices), self.processed_paths[0])
 
 def load_TUDataset(dataset_dir, dataset_name):
     dataset = TUDataset(root=dataset_dir, name=dataset_name)
@@ -494,13 +486,6 @@ def load_MolecueNet(dataset_dir, dataset_name, task=None):
 def load_SeniGraph(dataset_dir, dataset_name):
     dataset = SentiGraphDataset(root=dataset_dir, name=dataset_name)
     return dataset
-
-
-def load_SPMotif(dataset_dir, dataset_name='SPMotif-0.3'):
-    train_dataset = SPMotifDataset(root=dataset_dir, name=dataset_name, split='train')
-    val_dataset = SPMotifDataset(root=dataset_dir, name=dataset_name, split='val')
-    test_dataset = SPMotifDataset(root=dataset_dir, name=dataset_name, split='test')
-    return (train_dataset, val_dataset, test_dataset)
 
 
 def get_dataloader(dataset, dataset_name, batch_size, random_split_flag=True, data_split_ratio=None, seed=5):
@@ -546,9 +531,14 @@ def get_dataloader(dataset, dataset_name, batch_size, random_split_flag=True, da
 
     
     else:
-        train, eval, test = random_split(dataset, lengths=[300, 300, 300],
+        num_train = int(data_split_ratio[0] * len(dataset))
+        num_eval = int(data_split_ratio[1] * len(dataset))
+        num_test = len(dataset) - num_train - num_eval
+
+        train, eval, test = random_split(dataset, lengths=[num_train, num_eval, num_test],
                                          generator=torch.Generator().manual_seed(seed))
         # # Created using indices from 0 to train_size.
+
 
         # print(train)
     dataloader = dict()

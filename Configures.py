@@ -6,8 +6,11 @@ from typing import List
 class DataParser():
     def __init__(self):
         super().__init__()
-        self.dataset_name ='SPMotif-0.3'
-        self.dataset_dir = './datasets'
+        #self.dataset_name ='MUTAG'
+        #self.dataset_dir = './datasets'
+        
+        self.dataset_name = 'SPMotif-0.333'
+        self.dataset_dir = './DIR-GNN/data'
         self.task = None
         self.random_split: bool = True
         self.data_split_ratio: List = [0.8, 0.1, 0.1]   
@@ -16,7 +19,8 @@ class DataParser():
 class ModelParser():
     def __init__(self):
         super().__init__()
-        self.device: int = 0
+        #self.device: int = 0
+        self.device: str = 'cpu'
         self.model_name: str = 'gin' 
         self.checkpoint: str = './checkpoint'
         self.concate: bool = False                     
@@ -39,7 +43,10 @@ class ModelParser():
         self.cont = True 
 
     def process_args(self) -> None:
-        self.device = torch.device('cpu')
+        #if torch.cuda.is_available():
+        #    self.device = torch.device('cuda', self.device_id)
+        #else:
+        pass
 
 
 
@@ -72,7 +79,7 @@ class TrainParser():
         self.learning_rate = 0.005 #0.005 
         self.batch_size = 24
         self.weight_decay = 0.0
-        self.max_epochs = 300 
+        self.max_epochs = 2 #change back 300
         self.save_epoch = 10
         self.early_stopping = 10000 
         self.last_layer_optimizer_lr = 1e-4           
@@ -90,7 +97,7 @@ class TrainParser():
         self.share = True
         self.alpha1 = 0.0001
         self.alpha2 = 0.01
-        self.alpha_cnc = 0.01
+
 
 class SynParser():
     def __init__(self):
@@ -111,7 +118,6 @@ class SynParser():
 
 data_args = DataParser()
 model_args = ModelParser()
-model_args.process_args()
 
 mcts_args = MCTSParser()
 reward_args = RewardParser()
